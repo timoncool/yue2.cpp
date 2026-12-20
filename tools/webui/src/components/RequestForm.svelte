@@ -14,6 +14,8 @@
 	} from '../lib/api.js';
 	import { putSong, getAllSongs, saveJob, loadJob, clearJob } from '../lib/db.js';
 	import { num, buildSparse, clearSection, emptyRequest } from '../lib/fields.js';
+	import { parseMidi, midiToAbc, midiTracks, MIDI_EXTENSIONS, MIDI_VOICES } from '../lib/midi.js';
+	import type { MidiFile, MidiTrack, MidiVoice } from '../lib/midi.js';
 	import { COT_FULL, COT_MELODY, COT_OFF } from '../lib/config.js';
 	import type { Yue2Request, Song } from '../lib/types.js';
 	import type { PendingJob } from '../lib/db.js';
@@ -23,6 +25,13 @@
 	let busy = $state(false);
 	let fileInput: HTMLInputElement;
 	let saveFormatOpen = $state(false);
+	// MIDI import: the parsed file waits for the voices of its tracks
+	let midiOpen = $state(false);
+	let midiTrackList = $state<MidiTrack[]>([]);
+	let midiVoice = $state<Record<number, MidiVoice>>({});
+	let midiChords = $state<Record<number, boolean>>({});
+	let midiReady = $derived(Object.values(midiVoice).some((v) => v !== 'Ignore'));
+	let pendingMidi: { midi: MidiFile; name: string } | null = null;
 	let takeOpen = $state(false);
 
 	let d = $derived(app.props?.defaults);
@@ -137,6 +146,12 @@
 			return;
 		}
 
+		// MIDI: its tracks mapped to the voices of a lead sheet
+		if (MIDI_EXTENSIONS.includes(ext)) {
+			openMidi(file);
+			return;
+		}
+
 		// VAE latents: decoded through /vae into the audio, a card holding
 		// both from the start
 		if (ext === 'vae') {
@@ -172,6 +187,42 @@
 			.catch(() => {
 				toast(`Invalid ${ext.toUpperCase()} file`);
 			});
+	}
+
+	// open MIDI file: the tracks given to Vocal and Ins written as a lead
+	// sheet into the score, the key and chords read from the ticked tracks
+	async function openMidi(file: File) {
+		try {
+			const midi = parseMidi(new Uint8Array(await file.arrayBuffer()));
+			const tracks = midiTracks(midi);
+			if (!tracks.length) throw new Error('no melodic notes in this MIDI file');
+			pendingMidi = { midi, name: file.name.replace(/\.[^.]+$/, '') || 'Imported' };
+			midiTrackList = tracks;
+			midiVoice = Object.fromEntries(tracks.map((t) => [t.part, 'Ignore']));
+			midiChords = Object.fromEntries(tracks.map((t) => [t.part, true]));
+			midiOpen = true;
+		} catch (e) {
+			toast('MIDI import failed: ' + (e instanceof Error ? e.message : String(e)));
+		}
+	}
+
+	function importMidi() {
+		if (!pendingMidi) return;
+		const of = (voice: MidiVoice) =>
+			midiTrackList.filter((t) => midiVoice[t.part] === voice).map((t) => t.part);
+		try {
+			const result = midiToAbc(pendingMidi.midi, {
+				vocal: of('Vocal'),
+				ins: of('Ins'),
+				chords: midiTrackList.filter((t) => midiChords[t.part]).map((t) => t.part)
+			});
+			app.request.abc = result.abc;
+			app.name = pendingMidi.name;
+			toast(`Imported: key ${result.key}, ${result.bars} bars`, 4000, true);
+		} catch (e) {
+			toast('MIDI import failed: ' + (e instanceof Error ? e.message : String(e)));
+		}
+		pendingMidi = null;
 	}
 
 	// open audio file: create song card with audio only (no server call).
@@ -272,16 +323,15 @@
 			req.seed =
 				userSeed != null && userSeed >= 0 ? userSeed : Math.floor(Math.random() * 0x100000000);
 
-			// A source card opens the song with its section: its codes ride in
-			// source_tokens, kept on the card by its generation or by
-			// Tokenize audio
+			// A source card opens the song with its section: the semantic codes
+			// of the form ride in source_tokens
 			const src = app.srcSongId != null ? app.songs.find((s) => s.id === app.srcSongId) : null;
-			if (src && !src.request.semantic_tokens) {
-				toast('Tokenize audio on the source card first');
+			if (src && !req.semantic_tokens) {
+				toast('Semantic codes empty: Edit prompt or Tokenize audio on the Src audio card');
 				return;
 			}
 			if (src) {
-				req.source_tokens = src.request.semantic_tokens;
+				req.source_tokens = req.semantic_tokens;
 				req.semantic_tokens = undefined;
 			}
 			const jobId = await synthSubmit(req, app.format);
@@ -353,7 +403,7 @@
 <form class="request-form" onsubmit={(e) => e.preventDefault()}>
 	<input
 		type="file"
-		accept=".json,.yml,.yaml,.mp3,.wav,.vae"
+		accept=".json,.yml,.yaml,.mp3,.wav,.vae,.mid,.midi,.kar,.rmi"
 		bind:this={fileInput}
 		onchange={onFileSelected}
 		hidden
@@ -764,6 +814,58 @@
 	{/snippet}
 </Dialog>
 
+<Dialog bind:open={midiOpen} title="MIDI tracks">
+	{#snippet body()}
+		<div class="midi-tracks">
+			<table>
+				<thead>
+					<tr>
+						<th></th>
+						<th title="Written as the sung melody">Vocal</th>
+						<th title="Written as the instrumental melody">Inst.</th>
+						<th title="Not written in the score">Ignore</th>
+						<th title="Read for the key and the chord symbols">Chords</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each midiTrackList as track (track.part)}
+						<tr>
+							<td class="midi-track">
+								<span class="midi-name">{track.name}</span>
+								<span class="midi-info">{track.instrument}, {track.notes} notes</span>
+								<span class="midi-opening">{track.opening}</span>
+							</td>
+							{#each MIDI_VOICES as voice (voice)}
+								<td class="midi-cell">
+									<input
+										type="radio"
+										name={'midi-voice-' + track.part}
+										value={voice}
+										bind:group={midiVoice[track.part]}
+									/>
+								</td>
+							{/each}
+							<td class="midi-cell">
+								<input type="checkbox" bind:checked={midiChords[track.part]} />
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	{/snippet}
+	{#snippet actions(close)}
+		<DialogButton onclick={close}>Cancel</DialogButton>
+		<DialogButton
+			disabled={!midiReady}
+			onclick={() => {
+				close();
+				importMidi();
+			}}>Import</DialogButton
+		>
+	{/snippet}
+</Dialog>
+
 <Dialog bind:open={saveFormatOpen} title="Save format">
 	{#snippet actions(close)}
 		<DialogButton onclick={close}>Cancel</DialogButton>
@@ -918,5 +1020,43 @@
 	}
 	button:disabled {
 		opacity: 0.4;
+	}
+	.midi-tracks {
+		max-height: 60vh;
+		overflow-y: auto;
+	}
+	.midi-tracks table {
+		border-collapse: collapse;
+	}
+	.midi-tracks th {
+		position: sticky;
+		top: 0;
+		background: var(--bg-card);
+		font-weight: normal;
+		color: var(--fg-dim);
+		padding: 0 0.5rem 0.3rem;
+	}
+	.midi-tracks tbody tr:hover {
+		background: var(--bg-btn-hover);
+	}
+	.midi-track {
+		display: flex;
+		flex-direction: column;
+		padding: 0.25rem 0.6rem 0.25rem 0.3rem;
+	}
+	.midi-cell {
+		text-align: center;
+	}
+	.midi-cell input {
+		cursor: pointer;
+		accent-color: var(--focus);
+	}
+	.midi-info,
+	.midi-opening {
+		color: var(--fg-dim);
+	}
+	.midi-opening {
+		font-family: monospace;
+		font-size: 0.7rem;
 	}
 </style>
