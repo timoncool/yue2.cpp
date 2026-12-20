@@ -18,6 +18,7 @@
 #include "graph-arena.h"
 #include "mert.h"
 #include "notation.h"
+#include "sheetsage-window.h"
 #include "timer.h"
 #include "weight-ctx.h"
 #include "yyjson.h"
@@ -1209,7 +1210,7 @@ static bool ss2_transcribe(SheetSage2 *        m,
             break;
         }
         accepted = accept_end;
-        start    = accepted - (overlap - lookahead);
+        start    = ss2_next_window_start(accepted, overlap, lookahead);
     }
     bool ok = notation_abc(stitched, duration, m->tok.tables, melody_only, abc, error);
     fprintf(stderr, "[SheetSage] Transcribed: %.1f s of audio, %zu events, %.1f s%s\n", duration, stitched.size(),
