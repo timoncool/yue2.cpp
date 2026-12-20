@@ -527,6 +527,8 @@ static void handle_props(const httplib::Request &, httplib::Response & res) {
     yyjson_mut_obj_add_int(doc, root, "context", YUE2_CONTEXT);
     yyjson_mut_obj_add_bool(doc, root, "tokenize_text", g_tokenizer != nullptr);
     yyjson_mut_obj_add_bool(doc, root, "tokenize", !g_tokenizer_path.empty());
+    yyjson_mut_obj_add_bool(doc, root, "transcriber", !g_transcriber_path.empty());
+    yyjson_mut_obj_add_bool(doc, root, "tokenizer", !g_tokenizer_path.empty());
 
     // The defaults are the request schema itself, serialized by the request
     // writer and grafted here: one source of truth, one float formatting
