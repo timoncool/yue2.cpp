@@ -218,8 +218,20 @@ static std::string yue2_wordless_kind(const std::string & label) {
             return word;
         }
     }
+    // A played section may still have sung lines. Preserve the old English
+    // key ("Guitar Solo" != "Piano Solo") when the plan adds a translated
+    // description. Never strip meaningful bytes from an unknown section.
+    const bool played = std::any_of(words.begin(), words.end(), [](const std::string & word) {
+        return word == "break" || word == "solo" || word == "instrumental";
+    });
+    std::string key = label;
+    if (played) {
+        for (char & c : key) {
+            if ((unsigned char) c >= 0x80) c = ' ';
+        }
+    }
     std::string all;
-    for (const std::string & word : yue2_wordless_words(label)) {
+    for (const std::string & word : yue2_wordless_words(key)) {
         all += (all.empty() ? "" : " ") + word;
     }
     return all;

@@ -9,6 +9,15 @@ int main() {
         const char * abc;
         const char * expected;
     } cases[] = {
+        { "sung break with a plan description", "[Break]\nSing",
+          "% Break (랩)\nV:Vocal\nC2|",
+          "% Break (랩)\nV:Vocal\nC2|" },
+        { "sung solo and instrumental with descriptions", "[Solo (독주)]\nOh\n[Instrumental]\nAh",
+          "% Solo\nV:Vocal\nC2|\n% Instrumental (演奏)\nE2|",
+          "% Solo\nV:Vocal\nC2|\n% Instrumental (演奏)\nE2|" },
+        { "different English solos stay distinct", "[Guitar Solo]\n[Piano Solo]\nSing",
+          "% Piano Solo\nV:Vocal\nC2|",
+          "% Piano Solo\nV:Vocal\nC2|" },
         { "omitted intro", "[전주]\n[후렴]\n사랑해",
           "% 후렴\nV:Vocal\nC2 D2|\n",
           "% 후렴\nV:Vocal\nC2 D2|\n" },
